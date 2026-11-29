@@ -39,3 +39,6 @@ Thumbs.db
 *.fasta.bwt.2bit.64
 *.fasta.fai
 *.fasta.pac
+
+# Legacy reference data
+/backend_m11/data/references/
