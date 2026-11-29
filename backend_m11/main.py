@@ -1,7 +1,10 @@
 import os
 from dotenv import load_dotenv
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, HTTPException, status, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -18,6 +21,35 @@ app = FastAPI(
     description="Backend API untuk Platform Analisis Variasi Genomik SARS-CoV-2",
     version="1.0.0"
 )
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError):
+    # Validasi apabila salah satu atau kedua berkas FASTQ tidak dikirim.
+    if request.method == "POST" and request.url.path.rstrip("/") in {
+        "/api/v1/analysis/upload",
+        "/api/v1/analysis/validate-headers",
+    }:
+        missing = {
+            error["loc"][-1]
+            for error in exc.errors()
+            if error.get("loc")
+            and error["loc"][0] == "body"
+            and error.get("type") in {"missing", "value_error.missing"}
+        }
+
+        if missing & {"file_fastq_r1", "file_fastq_r2"}:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": (
+                        "Anda harus mengunggah tepat 2 berkas FASTQ "
+                        "(Read 1 dan Read 2) dengan format "
+                        ".fastq, .fq, .fastq.gz, atau .fq.gz."
+                    )
+                },
+            )
+
+    return await request_validation_exception_handler(request, exc)
 
 raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173")
 origins = [origin.strip() for origin in raw_origins.split(",")]

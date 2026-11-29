@@ -54,7 +54,7 @@ async function request(path, { method = 'GET', json, body, fallback, publicApi =
       body: json !== undefined ? JSON.stringify(json) : body,
     })
   } catch {
-    throw new Error('Server tidak dapat dihubungi. Pastikan backend berjalan di port 8000.')
+    throw new Error('Server tidak dapat dihubungi. Silakan coba lagi atau hubungi administrator.')
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -110,15 +110,15 @@ export function validateFastqHeaders(r1, r2) {
 
 // FASTA acuan (NC_045512.2) = preset sistem; tabel IEDB sudah tidak dipakai -> hanya FASTQ R1/R2 yang diunggah.
 export function uploadAnalysis({
-  sampleName, r1, r2 = null, executionMode = 'default', parameters = {},
+  sampleName, r1, r2, executionMode = 'default', parameters = {},
 }) {
-  if (!r1) throw new Error('FASTQ R1 wajib dipilih.')
+  if (!r1 || !r2) throw new Error('FASTQ R1 dan R2 wajib dipilih.')
   const mode = String(executionMode).toLowerCase()
   if (!['default', 'custom'].includes(mode)) throw new Error('Mode parameter tidak valid.')
   const fd = new FormData()
   fd.append('sample_name', sampleName || 'Sampel Uji Coba')
   fd.append('file_fastq_r1', r1)
-  if (r2) fd.append('file_fastq_r2', r2)
+  fd.append('file_fastq_r2', r2)
   fd.append('execution_mode', mode)
   if (mode === 'custom') {
     for (const key of ['min_dp','min_mq','min_base_quality','max_depth','min_qual','min_af']) {
@@ -142,7 +142,7 @@ export const runAnalysis = (runId) =>
 export const cancelAnalysis = (runId) =>
   request(`/analysis/${encodeURIComponent(runId)}/cancel`, {
     method: 'POST',
-    fallback: 'Backend belum mendukung pembatalan proses.',
+    fallback: 'Pembatalan proses belum tersedia.',
   })
 
 export const getArtifacts = (runId) =>
@@ -158,11 +158,11 @@ export async function downloadFile(url, fallbackName = 'berkas') {
   try {
     res = await fetch(resolveApiUrl(url), { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} })
   } catch {
-    throw new Error('Server tidak dapat dihubungi. Pastikan backend berjalan di port 8000.')
+    throw new Error('Server tidak dapat dihubungi. Silakan coba lagi atau hubungi administrator.')
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(errorMessage(data, res.status === 404 ? 'Berkas belum tersedia dari backend.' : 'Unduhan gagal. Coba lagi.'))
+    throw new Error(errorMessage(data, res.status === 404 ? 'Berkas belum tersedia.' : 'Unduhan gagal. Coba lagi.'))
   }
   const cd = res.headers.get('Content-Disposition') ?? ''
   const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1]

@@ -15,6 +15,12 @@ import {
 import Icon from '../components/Icon'
 import './pages.css'
 
+const ALLOWED_FASTQ_EXT = ['.fastq', '.fq', '.fastq.gz', '.fq.gz']
+
+function isValidFastqFormat(fileName) {
+  return ALLOWED_FASTQ_EXT.some((ext) => fileName.toLowerCase().endsWith(ext))
+}
+
 const ROWS = [
   ['r1', 'FASTQ_R1'],
   ['r2', 'FASTQ_R2'],
@@ -103,6 +109,7 @@ function Drop({ onFiles, files, disabled }) {
 export default function NewAnalysis() {
   const navigate = useNavigate()
   const draft = useAnalysisDraft()
+  const [popup, setPopup] = useState({ open: false, title: '', message: '' })
 
   const {
     sampleName,
@@ -139,6 +146,41 @@ export default function NewAnalysis() {
   useEffect(() => {
     analysisDraft.setOwner(session.user?.id ?? null)
   }, [])
+
+  function closePopup() {
+    setPopup((previous) => ({ ...previous, open: false }))
+  }
+
+  function handleFastqSelect(fileList) {
+    if (locked) return
+    const selected = Array.from(fileList ?? [])
+    if (!selected.length) return
+
+    function reject(title, message) {
+      analysisDraft.rejectFiles(message)
+      setPopup({ open: true, title, message })
+    }
+
+    if (selected.length !== 2) {
+      reject(
+        'Jumlah Berkas Belum Sesuai',
+        'Anda harus mengunggah 2 berkas FASTQ (Read 1 dan Read 2) secara bersamaan dengan format .fastq, .fq, .fastq.gz, atau .fq.gz.'
+      )
+      return
+    }
+
+    const invalid = selected.filter((file) => !isValidFastqFormat(file.name))
+    if (invalid.length) {
+      reject(
+        'Format Berkas Tidak Sesuai',
+        `Berkas "${invalid.map((file) => file.name).join(', ')}" tidak didukung. Pastikan kedua berkas berformat .fastq, .fq, .fastq.gz, atau .fq.gz.`
+      )
+      return
+    }
+
+    closePopup()
+    analysisDraft.selectFiles(selected)
+  }
 
   async function handleRun() {
     const runId = await analysisDraft.start()
@@ -230,7 +272,7 @@ export default function NewAnalysis() {
         <Drop
           files={files}
           disabled={locked}
-          onFiles={(list) => analysisDraft.selectFiles(list)}
+          onFiles={handleFastqSelect}
         />
 
         <div
@@ -261,7 +303,7 @@ export default function NewAnalysis() {
               NC_045512.2 (SARS-CoV-2 Wuhan-Hu-1)
             </p>
             <small>
-              Referensi terpasang otomatis di backend.
+              Referensi terpasang otomatis.
               Pengguna tidak perlu mengunggah FASTA.
             </small>
           </div>
@@ -532,7 +574,7 @@ export default function NewAnalysis() {
           <span>
             {custom
               ? 'Mode Custom: atur keenam parameter sebelum menjalankan analisis.'
-              : 'Mode Default: menggunakan preset backend.'}
+              : 'Mode Default: menggunakan preset sistem.'}
           </span>
 
           <span>
@@ -582,7 +624,7 @@ export default function NewAnalysis() {
 
             <div className={`st-msg ${ready ? 'ok' : ''}`}>
               {phase === 'uploading'
-                ? 'Mengunggah dan memvalidasi FASTQ di backend...'
+                ? 'Mengunggah dan memvalidasi FASTQ...'
                 : phase === 'starting'
                   ? 'Memulai pipeline analisis...'
                   : result?.run_id && phase === 'retry'
@@ -621,6 +663,30 @@ export default function NewAnalysis() {
           </button>
         </div>
       </div>
+      {popup.open && (
+        <div className="upload-modal-backdrop" onClick={closePopup}>
+          <div
+            className="upload-modal-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="upload-modal-title"
+            aria-describedby="upload-modal-message"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') closePopup()
+              if (e.key === 'Tab') e.preventDefault()
+            }}
+          >
+            <h3 id="upload-modal-title" className="upload-modal-title">{popup.title}</h3>
+            <p id="upload-modal-message" className="upload-modal-message">{popup.message}</p>
+            <div className="upload-modal-actions">
+              <button type="button" autoFocus className="upload-modal-btn" onClick={closePopup}>
+                Mengerti
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }

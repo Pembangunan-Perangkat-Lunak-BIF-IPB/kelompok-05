@@ -85,7 +85,22 @@ export const analysisDraft = {
     }
   },
 
-  
+
+  rejectFiles(message) {
+    if (busy() || state.result) return
+
+    // Invalidate any pending validation and discard the previous FASTQ pair.
+    validationId += 1
+    emit({
+      files: {},
+      checks: {},
+      headerCheck: null,
+      pairError: message,
+      error: '',
+      phase: 'invalid',
+    })
+  },
+
   async selectFiles(fileList) {
     if (busy() || state.result) return
 
@@ -95,7 +110,7 @@ export const analysisDraft = {
     const pair = splitFastqPair(selectedFiles)
 
     if (pair.error) {
-      emit({ pairError: pair.error, error: '' })
+      this.rejectFiles(pair.error)
       return
     }
 
