@@ -136,9 +136,9 @@ cd kelompok-05
 ls
 ~~~
 
-Repositori lama menggunakan folder **backend/** dan **frontend/**. Beberapa ZIP lokal tim menggunakan **backend_m11/** dan **frontend_m11/**; sesuaikan perintah dengan nama folder **yang benar-benar ada**.
+Repositori lama menggunakan folder **backend/** dan **frontend/**. Beberapa ZIP lokal tim menggunakan **backend_final/** dan **frontend_final/**; sesuaikan perintah dengan nama folder **yang benar-benar ada**.
 
-Alternatif di drive Windows: **/mnt/d/VarEscape_M11_integrasi/backend_m11**. I/O FASTQ besar biasanya lebih cepat di filesystem Linux daripada di /mnt/d.
+Alternatif di drive Windows: **/mnt/d/VarEscape_GitHub/backend_final**. I/O FASTQ besar biasanya lebih cepat di filesystem Linux daripada di /mnt/d.
 
 **Sebelum lanjut:** pastikan kode yang di-clone sudah versi M11 terbaru (empat stasiun). Jangan mengikuti README M11 pada kode main lama.
 
@@ -475,10 +475,10 @@ Setiap laptop mempunyai **database PostgreSQL lokal yang berbeda**. Clone GitHub
 WSL membaca drive itu sebagai /mnt/d/. Misalnya:
 
 ~~~bash
-cd /mnt/d/varescape_M11_integrasi/backend_m11
+cd /mnt/d/VarEscape_GitHub/backend_final
 ~~~
 
-Gunakan satu folder backend yang konsisten; error bisa muncul jika file diedit di backend_m11 satu lokasi tetapi Uvicorn menjalankan backend_m11 lokasi lain.
+Gunakan satu folder backend yang konsisten; error bisa muncul jika file diedit di backend_final satu lokasi tetapi Uvicorn menjalankan backend_final lokasi lain.
 
 ## 16. Keamanan dan batas interpretasi
 

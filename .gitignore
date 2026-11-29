@@ -41,4 +41,4 @@ Thumbs.db
 *.fasta.pac
 
 # Legacy reference data
-/backend_m11/data/references/
+/backend_final/data/references/
