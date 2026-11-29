@@ -87,7 +87,7 @@ export default function HealthCheck() {
           </h1>
           <p>
             Pemeriksaan ketersediaan API dan informasi sumber daya
-            yang disediakan backend. Data yang tidak tersedia
+            yang disediakan sistem. Data yang tidak tersedia
             ditampilkan sebagai belum terpantau.
           </p>
         </div>
@@ -140,7 +140,7 @@ export default function HealthCheck() {
           <div className="n">
             {display(cpu, '%')}
             <span className="tg">
-              {cpu === null ? 'Belum terpantau' : 'Data backend'}
+              {cpu === null ? 'Belum terpantau' : 'Data sistem'}
             </span>
           </div>
           <div className="hbar">
@@ -160,7 +160,7 @@ export default function HealthCheck() {
           <div className="n">
             {display(ram, '%')}
             <span className="tg">
-              {ram === null ? 'Belum terpantau' : 'Data backend'}
+              {ram === null ? 'Belum terpantau' : 'Data sistem'}
             </span>
           </div>
           <div className="hbar">
@@ -225,7 +225,7 @@ export default function HealthCheck() {
               {' '}Daftar Analisis Aktif
             </h2>
             <p>
-              Menampilkan tugas yang dikirim oleh API backend.
+              Menampilkan tugas yang dikirim oleh API.
               Bukan pemantauan scheduler HPC terpisah.
             </p>
           </div>
@@ -244,13 +244,13 @@ export default function HealthCheck() {
 
         {!hasQueue && (
           <div className="empty">
-            Backend belum menyediakan daftar tugas.
+            Sistem belum menyediakan daftar tugas.
           </div>
         )}
 
         {hasQueue && queue.length === 0 && (
           <div className="empty">
-            Tidak ada tugas dalam daftar yang dikirim backend.
+            Tidak ada tugas dalam daftar yang dikirim sistem.
           </div>
         )}
 
