@@ -15,6 +15,12 @@ import {
 import Icon from '../components/Icon'
 import './pages.css'
 
+const ALLOWED_FASTQ_EXT = ['.fastq', '.fq', '.fastq.gz', '.fq.gz']
+
+function isValidFastqFormat(fileName) {
+  return ALLOWED_FASTQ_EXT.some((ext) => fileName.toLowerCase().endsWith(ext))
+}
+
 const ROWS = [
   ['r1', 'FASTQ_R1'],
   ['r2', 'FASTQ_R2'],
@@ -103,11 +109,13 @@ function Drop({ onFiles, files, disabled }) {
 export default function NewAnalysis() {
   const navigate = useNavigate()
   const draft = useAnalysisDraft()
+  const [popup, setPopup] = useState({ open: false, title: '', message: '' })
 
   const {
     sampleName,
     files,
     checks,
+    headerCheck,
     mode,
     vals,
     phase,
@@ -124,16 +132,55 @@ export default function NewAnalysis() {
   const validating = phase === 'validating'
   const locked = busy || Boolean(result)
 
+  const checkingHeaders = phase === 'checking_headers'
+
   const ready =
     Boolean(files.r1 && files.r2) &&
     checks.r1?.ok === true &&
     checks.r2?.ok === true &&
+    headerCheck?.ok === true &&
     !validating &&
+    !checkingHeaders &&
     !paramsInvalid
 
   useEffect(() => {
     analysisDraft.setOwner(session.user?.id ?? null)
   }, [])
+
+  function closePopup() {
+    setPopup((previous) => ({ ...previous, open: false }))
+  }
+
+  function handleFastqSelect(fileList) {
+    if (locked) return
+    const selected = Array.from(fileList ?? [])
+    if (!selected.length) return
+
+    function reject(title, message) {
+      analysisDraft.rejectFiles(message)
+      setPopup({ open: true, title, message })
+    }
+
+    if (selected.length !== 2) {
+      reject(
+        'Jumlah Berkas Belum Sesuai',
+        'Anda harus mengunggah 2 berkas FASTQ (Read 1 dan Read 2) secara bersamaan dengan format .fastq, .fq, .fastq.gz, atau .fq.gz.'
+      )
+      return
+    }
+
+    const invalid = selected.filter((file) => !isValidFastqFormat(file.name))
+    if (invalid.length) {
+      reject(
+        'Format Berkas Tidak Sesuai',
+        `Berkas "${invalid.map((file) => file.name).join(', ')}" tidak didukung. Pastikan kedua berkas berformat .fastq, .fq, .fastq.gz, atau .fq.gz.`
+      )
+      return
+    }
+
+    closePopup()
+    analysisDraft.selectFiles(selected)
+  }
 
   async function handleRun() {
     const runId = await analysisDraft.start()
@@ -153,13 +200,12 @@ export default function NewAnalysis() {
     }
   }
 
-  const summaryList = result?.uploaded_files_summary ?? []
-  const summary = (type) =>
-    summaryList.find((item) => item.file_type === type)
 
   const stateLabel =
     phase === 'validating'
       ? 'MEMERIKSA'
+      : phase === 'checking_headers'
+      ? 'VALIDASI HEADER'
       : phase === 'uploading'
         ? 'MENGUNGGAH'
         : phase === 'starting'
@@ -226,7 +272,7 @@ export default function NewAnalysis() {
         <Drop
           files={files}
           disabled={locked}
-          onFiles={(list) => analysisDraft.selectFiles(list)}
+          onFiles={handleFastqSelect}
         />
 
         <div
@@ -257,7 +303,7 @@ export default function NewAnalysis() {
               NC_045512.2 (SARS-CoV-2 Wuhan-Hu-1)
             </p>
             <small>
-              Referensi terpasang otomatis di backend.
+              Referensi terpasang otomatis.
               Pengguna tidak perlu mengunggah FASTA.
             </small>
           </div>
@@ -278,9 +324,9 @@ export default function NewAnalysis() {
             </h2>
 
             <p>
-              Pemeriksaan ekstensi, ukuran, dan signature gzip.
-              Integritas isi serta pasangan reads akan
-              divalidasi backend saat analisis dikirim.
+              Lapis 1 memeriksa format berkas.
+              Lapis 2 memeriksa struktur header FASTQ
+              dan kesesuaian pasangan R1/R2 saat upload final.
             </p>
           </div>
 
@@ -303,14 +349,14 @@ export default function NewAnalysis() {
           <span>BERKAS</span>
           <span>UKURAN</span>
           <span>1. FORMAT</span>
-          <span>2. INTEGRITAS</span>
+          <span>2. HEADER</span>
           <span>STATUS</span>
         </div>
 
         {ROWS.map(([key, type]) => {
           const file = files[key]
           const check = checks[key]
-          const server = summary(type)
+        
 
           return (
             <div className="v-row" key={key}>
@@ -333,27 +379,43 @@ export default function NewAnalysis() {
                   : validating && file ? 'Memeriksa...' : '-'}
               </span>
 
+              
               <span
                 className={
-                  server?.validation_status === 'PASS'
+                  headerCheck?.ok === true
                     ? 'ok'
-                    : 'mu'
+                    : headerCheck?.ok === false
+                      ? 'bad'
+                      : 'mu'
                 }
               >
-                {server
-                  ? server.validation_status === 'PASS'
-                    ? '✓ Lolos'
-                    : '✕ Gagal'
-                  : 'Saat dikirim'}
+                {headerCheck?.ok === true
+                  ? '✓ PASS'
+                  : headerCheck?.ok === false
+                    ? '✕ Gagal'
+                    : checkingHeaders
+                      ? 'Memeriksa...'
+                      : '-'}
               </span>
 
-              <span className={check?.ok ? 'ok' : 'mu'}>
-                {server?.validation_status === 'PASS'
-                  ? '● Valid server'
-                  : check?.ok
-                    ? '● Lolos pemeriksaan'
-                    : '-'}
+              <span
+                className={
+                  headerCheck?.ok === true
+                    ? 'ok'
+                    : headerCheck?.ok === false || check?.ok === false
+                      ? 'bad'
+                      : 'mu'
+                }
+              >
+                {headerCheck?.ok === true
+                  ? '● PASS'
+                  : headerCheck?.ok === false || check?.ok === false
+                    ? '● GAGAL'
+                    : checkingHeaders
+                      ? '● Memvalidasi'
+                      : '-'}
               </span>
+
             </div>
           )
         })}
@@ -400,10 +462,10 @@ export default function NewAnalysis() {
         <div className="layer">
           <Icon name="shield-check" size={12} />
           <div>
-            <b>Lapis 2: Validasi Integritas</b>
+            <b>Lapis 2: Validasi Header</b>
             <span>
-              Pemeriksaan struktur FASTQ dan pasangan reads
-              dilakukan backend sebelum run dibuat.
+              Pemeriksaan struktur header FASTQ dan kesesuaian identifier reads R1/R2
+              sebelum pipeline dimulai.
             </span>
           </div>
         </div>
@@ -512,7 +574,7 @@ export default function NewAnalysis() {
           <span>
             {custom
               ? 'Mode Custom: atur keenam parameter sebelum menjalankan analisis.'
-              : 'Mode Default: menggunakan preset backend.'}
+              : 'Mode Default: menggunakan preset sistem.'}
           </span>
 
           <span>
@@ -562,7 +624,7 @@ export default function NewAnalysis() {
 
             <div className={`st-msg ${ready ? 'ok' : ''}`}>
               {phase === 'uploading'
-                ? 'Mengunggah dan memvalidasi FASTQ di backend...'
+                ? 'Mengunggah dan memvalidasi FASTQ...'
                 : phase === 'starting'
                   ? 'Memulai pipeline analisis...'
                   : result?.run_id && phase === 'retry'
@@ -601,6 +663,30 @@ export default function NewAnalysis() {
           </button>
         </div>
       </div>
+      {popup.open && (
+        <div className="upload-modal-backdrop" onClick={closePopup}>
+          <div
+            className="upload-modal-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="upload-modal-title"
+            aria-describedby="upload-modal-message"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') closePopup()
+              if (e.key === 'Tab') e.preventDefault()
+            }}
+          >
+            <h3 id="upload-modal-title" className="upload-modal-title">{popup.title}</h3>
+            <p id="upload-modal-message" className="upload-modal-message">{popup.message}</p>
+            <div className="upload-modal-actions">
+              <button type="button" autoFocus className="upload-modal-btn" onClick={closePopup}>
+                Mengerti
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   )
 }
