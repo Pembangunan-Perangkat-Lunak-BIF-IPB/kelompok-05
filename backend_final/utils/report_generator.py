@@ -277,7 +277,6 @@ def generate_variant_report(
     if run_status not in {
         "COMPLETED",
         "FAILED",
-        "CANCELLED",
     }:
         raise ValueError(
             "PDF hanya tersedia untuk run terminal."

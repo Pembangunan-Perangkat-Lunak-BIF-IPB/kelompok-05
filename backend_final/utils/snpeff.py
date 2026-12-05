@@ -1,6 +1,6 @@
 """
 utils/snpeff.py
-Menyiapkan dan menjalankan anotasi SnpEff untuk Stasiun 5.
+Menyiapkan dan menjalankan anotasi SnpEff untuk Stasiun 4.
 
 Masalah yang sering bikin anotasi gagal diam-diam, dan ditangani di sini:
 
@@ -57,9 +57,7 @@ def _opsi_datadir() -> str:
 
 def _jalan(perintah: str, timeout: int = 1800) -> subprocess.CompletedProcess:
     # Import saat pemanggilan menghindari circular import saat modul pipeline dimuat.
-    # ContextVar dari pipeline mengidentifikasi run aktif pada thread BackgroundTasks.
-    from utils.pipeline import check_cancelled, _stop_group
-    check_cancelled()
+    from utils.pipeline import _stop_group
     args = ["bash", "-c", f"set -o pipefail; {perintah}"]
     proc = subprocess.Popen(
         args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -72,10 +70,8 @@ def _jalan(perintah: str, timeout: int = 1800) -> subprocess.CompletedProcess:
                 stdout, stderr = proc.communicate(timeout=0.5)
                 break
             except subprocess.TimeoutExpired:
-                check_cancelled()
                 if time.monotonic() - started > timeout:
                     raise subprocess.TimeoutExpired(args, timeout)
-        check_cancelled()
         return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
     except BaseException:
         _stop_group(proc)

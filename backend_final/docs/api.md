@@ -29,7 +29,7 @@ Authorization: Bearer TOKEN_JWT
 
 ### Peran dan hak akses
 
-- **RESEARCHER + ACTIVE:** workbench /analysis (daftar milik sendiri, upload, run, cancel, status, hasil, audit, unduhan, visibilitas).
+- **RESEARCHER + ACTIVE:** workbench /analysis (daftar milik sendiri, upload, run, status, hasil, audit, unduhan, visibilitas).
 - **ADMIN + ACTIVE:** /admin (daftar pengguna, status akun, riwayat semua pengguna termasuk PRIVATE, health).
 - **Tanpa login:** /public dan /api/v1/health.
 - **PUBLIC:** role registrasi pembaca; tidak diberi izin menjalankan workbench.
@@ -42,7 +42,6 @@ Authorization: Bearer TOKEN_JWT
 |---|---|
 | 200 | GET/PATCH/POST berhasil sesuai endpoint |
 | 201 | Registrasi dan upload berhasil |
-| 202 | Permintaan pembatalan diterima; pipeline belum tentu berhenti |
 | 400 | Format ekstensi, status run, atau input tidak sah |
 | 401 | Kredensial login/token salah atau token kedaluwarsa |
 | 403 | Hak akses kurang, status akun tidak ACTIVE, atau run milik pengguna lain |
@@ -79,7 +78,6 @@ Root aplikasi juga menyediakan **GET /** (di luar prefix /api/v1).
 | GET | /analysis | Riwayat analisis milik peneliti |
 | POST | /analysis/upload | Upload FASTQ dan konfigurasi |
 | POST | /analysis/{run_id}/run | Jalankan pipeline |
-| POST | /analysis/{run_id}/cancel | Minta pembatalan |
 | GET | /analysis/{run_id}/status | Status, stasiun, log dan metrik |
 | GET | /analysis/{run_id}/results | Varian PASS + metrik |
 | GET | /analysis/{run_id}/filter-audit | Audit kandidat PASS/FILTERED |
@@ -239,7 +237,7 @@ Form:
 |---|---|---|---|
 | sample_name | string | Ya | Tidak boleh kosong |
 | file_fastq_r1 | UploadFile | Ya | .fastq, .fq, .fastq.gz, .fq.gz |
-| file_fastq_r2 | UploadFile | Tidak di signature backend | Dianjurkan untuk paired-end; nama R1/R2 sesuai pasangan |
+| file_fastq_r2 | UploadFile | Ya | Wajib untuk paired-end; nama R1/R2 sesuai pasangan |
 | execution_mode | string | Tidak | default atau custom |
 | min_dp | int | Bila custom | >= 1; default 10 |
 | min_mq | int | Bila custom | 0–60; default 30 |
@@ -250,7 +248,7 @@ Form:
 
 **Perubahan dari versi lama:** tidak ada lagi form file_fasta dan file_iedb. Referensi **NC_045512.2** diambil dari backend/reference/NC_045512.2.fasta. Server memeriksa panjang genom sistem **29.903 nt** dan menolak instalasi yang referensinya tidak valid.
 
-Backend melakukan validasi ekstensi dan struktur FASTQ; ukuran maksimum pada implementasi ini **1 GiB per FASTQ** (R1 dan R2). Berkas referensi yang dikelola sistem mempunyai batas konfigurasi tersendiri, tetapi tidak diunggah pengguna lewat endpoint ini.
+Validasi FASTQ dikelompokkan menjadi dua lapis: (1) format berkas, ekstensi, ukuran maksimum **1 GiB per FASTQ**, dua berkas wajib dan tidak kosong; (2) isi FASTQ, termasuk header, identifier dan jumlah reads pasangan, struktur record, karakter sekuens, panjang serta karakter quality string, dan keterbacaan gzip. Frontend juga memeriksa signature gzip. Endpoint `POST /analysis/validate-headers` memeriksa isi sebelum pengguna menjalankan analisis; endpoint upload memeriksa ulang. Field respons `format`, `header`, dan `sequence_integrity` tetap dipertahankan sebagai rincian pemeriksaan, bukan tiga lapis. Berkas referensi yang dikelola sistem mempunyai batas konfigurasi tersendiri, tetapi tidak diunggah pengguna lewat endpoint ini.
 
 Contoh default dengan FASTQ paired-end:
 
@@ -299,7 +297,7 @@ Contoh respons **201** (disingkat):
 
 Nilai/detail validasi mengikuti fungsi validators.py yang terpasang; contoh menggambarkan bentuk informasi, bukan seluruh field untuk setiap format.
 
-## 6. Mulai, batalkan, dan pantau pipeline
+## 6. Mulai dan pantau pipeline
 
 ### POST /analysis/{run_id}/run
 
@@ -322,25 +320,6 @@ Contoh:
 
 Permintaan kedua pada run yang sudah dimulai ditolak; jangan menganggap endpoint idempoten untuk memulai ulang.
 
-### POST /analysis/{run_id}/cancel
-
-**Status sukses: 202 Accepted**, hanya saat run RUNNING dan hanya oleh pemilik.
-
-~~~bash
-curl -X POST "$BASE/analysis/VE-EXAMPLE123/cancel" \
-  -H "Authorization: Bearer $TOKEN"
-~~~
-
-~~~json
-{
-  "run_id": "VE-EXAMPLE123",
-  "status": "CANCELLATION_REQUESTED",
-  "message": "Permintaan diterima. Tunggu /status sampai status CANCELLED; proses masih mungkin berjalan."
-}
-~~~
-
-**202 bukan berarti CANCELLED sudah terjadi.** Periksa GET /status sampai terminal. Backend menulis marker pembatalan untuk pemeriksaan oleh pipeline.
-
 ### GET /analysis/{run_id}/status
 
 **Owner only.** Menggabungkan status run, **empat stasiun**, metrik, interpretasi deskriptif, timestamps, dan log.
@@ -355,7 +334,6 @@ Contoh struktur (nilai dipersingkat):
   "created_at": "2026-11-15T09:00:00+00:00",
   "started_at": "2026-11-15T09:01:00+00:00",
   "completed_at": "2026-11-15T09:10:00+00:00",
-  "cancellation_requested": false,
   "stations": [
     {"station":1,"name":"Quality Control (fastp)","status":"COMPLETED"},
     {"station":2,"name":"Read Mapping (BWA-MEM2)","status":"COMPLETED"},
@@ -400,7 +378,7 @@ Contoh struktur (nilai dipersingkat):
 
 Null berarti data belum tersedia, **bukan angka 0**. Station interpretations berasal dari fungsi backend; sebagian entri bisa null ketika tidak ada data.
 
-Status run: **PENDING, RUNNING, COMPLETED, FAILED, CANCELLED**. Status annotation: **PENDING, COMPLETED, FAILED, SKIPPED**.
+Status run: **PENDING, RUNNING, COMPLETED, FAILED**. Status annotation: **PENDING, COMPLETED, FAILED, SKIPPED**.
 
 Saat **0 PASS**, filtering boleh selesai dengan SnpEff **SKIPPED**, dan run keseluruhan tetap **COMPLETED** jika tidak ada error teknis.
 
@@ -584,7 +562,7 @@ curl -L "$BASE/analysis/VE-EXAMPLE123/artifacts/raw_vcf" \
 | pdf | Laporan dari data tersimpan, metrik, interpretasi, audit filtering | Run terminal dan setidaknya ada artefak |
 | zip | Paket artefak, metadata, log, CSV/TSV, PDF | Run terminal dan setidaknya ada artefak |
 
-**Terminal:** COMPLETED/FAILED/CANCELLED. CSV/TSV/VCF memerlukan COMPLETED, sedangkan PDF/ZIP dapat memuat hasil parsial yang sudah tersimpan pada FAILED/CANCELLED. VCF yang belum ada dapat menghasilkan 404; jangan menganggap semua run memiliki file anotasi.
+**Terminal:** COMPLETED/FAILED. CSV/TSV/VCF memerlukan COMPLETED, sedangkan PDF/ZIP dapat memuat hasil parsial yang sudah tersimpan pada FAILED. VCF yang belum ada dapat menghasilkan 404; jangan menganggap semua run memiliki file anotasi.
 
 Ekspor **config** memiliki properti:
 
@@ -769,7 +747,7 @@ Gunakan Swagger UI untuk pengujian manual:
 3. Pastikan endpoint /analysis menolak PENDING_APPROVAL (403).
 4. Buat/login ADMIN; PATCH akun menjadi ACTIVE.
 5. Login peneliti dan upload FASTQ valid.
-6. Pastikan run PENDING → RUNNING → COMPLETED/FAILED/CANCELLED dengan empat stasiun.
+6. Pastikan run PENDING → RUNNING → COMPLETED/FAILED dengan empat stasiun.
 7. Periksa filtering 0 PASS: SnpEff SKIPPED dengan status COMPLETED jika tidak ada error teknis.
 8. Pastikan /filter-audit merekam alasan kandidat FILTERED.
 9. Coba unduhan PDF/ZIP/artefak.

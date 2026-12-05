@@ -4,7 +4,6 @@ const GB = 1024 * MB
 export const RULES = {
   fastq: { ext: ['.fastq', '.fq', '.fastq.gz', '.fq.gz'], max: 1 * GB },
   fasta: { ext: ['.fasta', '.fa', '.fna'], max: 50 * MB },
-  iedb: { ext: ['.csv', '.tsv', '.gff'], max: 20 * MB },
 }
 
 export function formatSize(bytes) {

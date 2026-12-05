@@ -12,7 +12,6 @@ const STATUS = {
   QUEUED: ['ANTRI', 'wait'],
   PENDING: ['MENUNGGU', 'wait'],
   UPLOADED: ['SIAP', 'wait'],
-  CANCELLED: ['DIBATALKAN', 'bad'],
 }
 
 function fmt(value) {

@@ -1,4 +1,6 @@
-const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api/v1'
+const BASE =
+  import.meta.env.VITE_API_URL ??
+  (import.meta.env.DEV ? '/api/v1' : 'http://localhost:8000/api/v1')
 
 export function errorMessage(data, fallback = 'Permintaan gagal. Coba lagi.') {
   const d = data?.detail ?? data?.message
@@ -108,7 +110,7 @@ export function validateFastqHeaders(r1, r2) {
   })
 }
 
-// FASTA acuan (NC_045512.2) = preset sistem; tabel IEDB sudah tidak dipakai -> hanya FASTQ R1/R2 yang diunggah.
+// FASTA acuan (NC_045512.2) = preset sistem; hanya FASTQ R1/R2 yang diunggah.
 export function uploadAnalysis({
   sampleName, r1, r2, executionMode = 'default', parameters = {},
 }) {
@@ -137,14 +139,6 @@ export function uploadAnalysis({
 export const runAnalysis = (runId) =>
   request(`/analysis/${encodeURIComponent(runId)}/run`, { method: 'POST' })
 
-// Endpoint pembatalan hanya akan berfungsi bila didukung backend.
-// Jika 404/405, permintaan ditolak dan UI tidak mengklaim berhasil membatalkan.
-export const cancelAnalysis = (runId) =>
-  request(`/analysis/${encodeURIComponent(runId)}/cancel`, {
-    method: 'POST',
-    fallback: 'Pembatalan proses belum tersedia.',
-  })
-
 export const getArtifacts = (runId) =>
   request(`/analysis/${encodeURIComponent(runId)}/artifacts`)
 
@@ -153,25 +147,135 @@ export const getArtifacts = (runId) =>
 const API_ORIGIN = () => { try { return new URL(BASE, window.location.origin).origin } catch { return '' } }
 export const resolveApiUrl = (url) => (/^https?:\/\//i.test(url) ? url : url.startsWith('/api/') ? `${API_ORIGIN()}${url}` : `${BASE}${url}`)
 
-export async function downloadFile(url, fallbackName = 'berkas') {
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function parseFilenameFromHeader(cd) {
+  if (!cd) return null
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(cd)
+  if (utf8Match?.[1]) {
+    try { return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, '')) } catch { return utf8Match[1].trim() }
+  }
+  const plainMatch = /filename\s*=\s*"?([^";]+)"?/i.exec(cd)
+  if (plainMatch?.[1]) {
+    try { return decodeURIComponent(plainMatch[1].trim()) } catch { return plainMatch[1].trim() }
+  }
+  return null
+}
+
+export async function downloadFile(url, fallbackName = 'berkas', { onProgress, signal } = {}) {
+  onProgress?.({ phase: 'preparing', loaded: 0, total: null, percent: null })
+
   let res
   try {
-    res = await fetch(resolveApiUrl(url), { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} })
-  } catch {
-    throw new Error('Server tidak dapat dihubungi. Silakan coba lagi atau hubungi administrator.')
+    res = await fetch(resolveApiUrl(url), {
+      headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {},
+      signal,
+    })
+  } catch (cause) {
+    if (cause?.name === 'AbortError') {
+      throw new Error('Unduhan dibatalkan.', { cause })
+    }
+    throw new Error('Gagal mengirim permintaan unduhan ke server backend. Periksa apakah server aktif dan koneksi stabil.', { cause })
   }
+
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))
-    throw new Error(errorMessage(data, res.status === 404 ? 'Berkas belum tersedia.' : 'Unduhan gagal. Coba lagi.'))
+    const notAuth = res.status === 401 ||
+      (res.status === 403 && /not authenticated/i.test(String(data?.detail)))
+    if (notAuth) {
+      logout()
+      window.location.assign('/login')
+      const err = new Error('Sesi berakhir. Silakan login kembali.')
+      err.status = res.status
+      throw err
+    }
+    const defaultMsg =
+      res.status === 404
+        ? 'Berkas belum tersedia di server.'
+        : res.status >= 500
+          ? `Server gagal menyiapkan berkas (HTTP ${res.status}).`
+          : `Unduhan ditolak server (HTTP ${res.status}).`
+    const err = new Error(errorMessage(data, defaultMsg))
+    err.status = res.status
+    throw err
   }
-  const cd = res.headers.get('Content-Disposition') ?? ''
-  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1]
-  const blob = await res.blob()
-  const href = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = href; a.download = name ? decodeURIComponent(name) : fallbackName
-  document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(href), 1000)
+
+  const targetName = parseFilenameFromHeader(res.headers.get('Content-Disposition')) || fallbackName
+  const rawLength = res.headers.get('Content-Length')
+  const expectedTotal = rawLength && /^\d+$/.test(rawLength.trim()) && Number(rawLength) > 0
+    ? Number(rawLength)
+    : null
+  const mimeType = res.headers.get('Content-Type') || 'application/octet-stream'
+
+  let blob
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks = []
+    let loaded = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value && value.byteLength > 0) {
+          chunks.push(value)
+          loaded += value.byteLength
+          const percent = expectedTotal ? Math.min(100, Math.round((loaded / expectedTotal) * 100)) : null
+          onProgress?.({ phase: 'downloading', loaded, total: expectedTotal, percent })
+        }
+      }
+    } catch (cause) {
+      if (cause?.name === 'AbortError') {
+        throw new Error('Unduhan dibatalkan.', { cause })
+      }
+      const progressInfo = loaded > 0
+        ? ` (${formatBytes(loaded)}${expectedTotal ? ` dari ${formatBytes(expectedTotal)}` : ''} diterima)`
+        : ''
+      throw new Error(`Transfer berkas terputus saat membaca data dari server${progressInfo}. Periksa koneksi dan coba lagi.`, { cause })
+    }
+
+    if (loaded === 0) {
+      throw new Error('Berkas yang diterima kosong. Silakan coba lagi.')
+    }
+    if (expectedTotal && loaded < expectedTotal) {
+      throw new Error(`Transfer berkas tidak lengkap (${formatBytes(loaded)} dari ${formatBytes(expectedTotal)}). Silakan ulangi unduhan.`)
+    }
+    blob = new Blob(chunks, { type: mimeType })
+  } else {
+    try {
+      blob = await res.blob()
+    } catch (cause) {
+      throw new Error('Transfer berkas terputus sebelum unduhan selesai. Periksa koneksi dan coba lagi.', { cause })
+    }
+    if (blob.size === 0) {
+      throw new Error('Berkas yang diterima kosong. Silakan coba lagi.')
+    }
+  }
+
+  onProgress?.({ phase: 'saving', loaded: blob.size, total: expectedTotal ?? blob.size, percent: 100 })
+
+  let href = ''
+  try {
+    href = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = href
+    a.download = targetName
+    a.style.display = 'none'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } catch (cause) {
+    if (href) URL.revokeObjectURL(href)
+    throw new Error('Gagal menyimpan berkas di browser. Periksa izin unduhan browser Anda.', { cause })
+  }
+
+  // Beri waktu memadai bagi DownloadManager browser untuk menyalin blob berukuran besar ke disk.
+  setTimeout(() => URL.revokeObjectURL(href), 60_000)
+  return { filename: targetName, size: blob.size }
 }
 
 export const getHistory = () => request('/analysis')

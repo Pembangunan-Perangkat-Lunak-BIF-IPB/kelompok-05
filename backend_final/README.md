@@ -136,9 +136,9 @@ cd kelompok-05
 ls
 ~~~
 
-Repositori lama menggunakan folder **backend/** dan **frontend/**. Beberapa ZIP lokal tim menggunakan **backend_final/** dan **frontend_final/**; sesuaikan perintah dengan nama folder **yang benar-benar ada**.
+Repositori lama menggunakan folder **backend/** dan **frontend/**. Beberapa ZIP lokal tim menggunakan **backend_m11/** dan **frontend_m11/**; sesuaikan perintah dengan nama folder **yang benar-benar ada**.
 
-Alternatif di drive Windows: **/mnt/d/VarEscape_GitHub/backend_final**. I/O FASTQ besar biasanya lebih cepat di filesystem Linux daripada di /mnt/d.
+Alternatif di drive Windows: **/mnt/d/VarEscape_M11_integrasi/backend_m11**. I/O FASTQ besar biasanya lebih cepat di filesystem Linux daripada di /mnt/d.
 
 **Sebelum lanjut:** pastikan kode yang di-clone sudah versi M11 terbaru (empat stasiun). Jangan mengikuti README M11 pada kode main lama.
 
@@ -399,7 +399,7 @@ Jika npm ci menampilkan ENOTEMPTY pada node_modules, tutup Vite/editor yang meng
 4. Peneliti masuk **Analisis Baru**, beri nama sampel, unggah FASTQ R1/R2 asli; FASTA referensi sistem digunakan otomatis.
 5. Pilih mode **default** atau **custom**. Nilai default: DP 10; MQ 30; base quality 20; max depth 10000; QUAL 30; AF 0.20.
 6. Klik jalankan. Backend memproses **empat stasiun** dan merekam log.
-7. Halaman **Progres** menampilkan status dan metrik; status terminal adalah COMPLETED, FAILED, CANCELLED.
+7. Halaman **Progres** menampilkan status dan metrik; status terminal adalah COMPLETED, FAILED.
 8. Halaman **Hasil** menampilkan varian PASS, anotasi SnpEff, serta audit varian terfilter dan alasannya.
 9. Unduh PDF/ZIP/VCF/CSV/TSV/log/artefak sesuai ketersediaan.
 10. Pilih PRIVATE (default) atau PUBLIC jika hasil boleh terlihat di halaman pembaca publik.
@@ -416,7 +416,7 @@ Stasiun 3: variants.vcf, variants.stats.txt.
 
 Stasiun 4: variants.filtered.vcf, variants.ann.vcf **hanya bila anotasi dijalankan dan tersedia**.
 
-Ekspor tambahan: CSV/TSV varian PASS, laporan PDF, paket ZIP, log, metadata/config. Tidak setiap file pasti ada pada run FAILED/CANCELLED atau run dengan 0 PASS.
+Ekspor tambahan: CSV/TSV varian PASS, laporan PDF, paket ZIP, log, metadata/config. Tidak setiap file pasti ada pada run FAILED atau run dengan 0 PASS.
 
 ## 14. Pengujian awal bagi tester
 
@@ -475,10 +475,10 @@ Setiap laptop mempunyai **database PostgreSQL lokal yang berbeda**. Clone GitHub
 WSL membaca drive itu sebagai /mnt/d/. Misalnya:
 
 ~~~bash
-cd /mnt/d/VarEscape_GitHub/backend_final
+cd /mnt/d/varescape_M11_integrasi/backend_m11
 ~~~
 
-Gunakan satu folder backend yang konsisten; error bisa muncul jika file diedit di backend_final satu lokasi tetapi Uvicorn menjalankan backend_final lokasi lain.
+Gunakan satu folder backend yang konsisten; error bisa muncul jika file diedit di backend_m11 satu lokasi tetapi Uvicorn menjalankan backend_m11 lokasi lain.
 
 ## 16. Keamanan dan batas interpretasi
 

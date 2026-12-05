@@ -4,7 +4,7 @@ Basis: frontend_m11_v3.zip yang dikirim pengguna.
 Folder frontend_m11_v3 lengkap; tidak ada node_modules.
 
 CARA PASANG DI WINDOWS CMD
-  cd <lokasi>\frontend_final
+  cd <lokasi>\frontend_m11_v3
   npm ci
   npm run build
   npm run dev

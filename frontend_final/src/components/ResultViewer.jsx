@@ -123,6 +123,7 @@ export default function ResultViewer({ data, runId, mode = 'owner', onToggle, sa
   const [sort, setSort] = useState('pos_asc')
   const [selectedVariant, setSelectedVariant] = useState(null)
   const [downloading, setDownloading] = useState(false)
+  const [zipStatus, setZipStatus] = useState('')
   const [downloadError, setDownloadError] = useState('')
   const reader = mode === 'reader'
   const isPublic = String(data?.visibility ?? '').toUpperCase() === 'PUBLIC'
@@ -171,17 +172,29 @@ export default function ResultViewer({ data, runId, mode = 'owner', onToggle, sa
   }, [variants])
 
   async function downloadZip() {
+    if (downloading) return
     setDownloading(true)
+    setZipStatus('Menyiapkan ZIP…')
     setDownloadError('')
     try {
       await downloadFile(
         `/analysis/${encodeURIComponent(runId)}/export/zip`,
-        `${runId}_results.zip`,
+        `${runId}.zip`,
+        {
+          onProgress: ({ phase, percent, loaded }) => {
+            if (phase === 'preparing') setZipStatus('Menyiapkan ZIP…')
+            else if (phase === 'downloading') {
+              if (percent != null) setZipStatus(`Mengunduh ZIP (${percent}%)…`)
+              else setZipStatus(`Mengunduh (${(loaded / (1024 * 1024)).toFixed(1)} MB)…`)
+            } else if (phase === 'saving') setZipStatus('Menyimpan ZIP…')
+          },
+        },
       )
     } catch (err) {
       setDownloadError(err.message || 'Gagal mengunduh ZIP.')
     } finally {
       setDownloading(false)
+      setZipStatus('')
     }
   }
 
@@ -223,7 +236,7 @@ export default function ResultViewer({ data, runId, mode = 'owner', onToggle, sa
             <button className="btn-zip" type="button"
               disabled={downloading || data?.status !== 'COMPLETED'} onClick={downloadZip}>
               <Icon name="download" size={13} />
-              {downloading ? 'Mengunduh…' : 'Unduh paket laporan (ZIP)'}
+              {downloading ? (zipStatus || 'Mengunduh…') : 'Unduh paket laporan (ZIP)'}
             </button>
           </div>
         )}

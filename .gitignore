@@ -42,3 +42,45 @@ Thumbs.db
 
 # Legacy reference data
 /backend_final/data/references/
+
+# ===== VarEscape Final V2 =====
+
+# Runtime dan artefak analisis
+/backend_final/outputs/
+/backend_final/runs/
+/backend_final/logs/
+/backend_final/tmp/
+/backend_final/temp/
+
+# Berkas hasil bioinformatika
+*.sam
+*.cram
+*.crai
+*.vcf
+*.vcf.gz
+*.bcf
+*.tbi
+*.csi
+
+# Backup dan arsip lokal
+*.dump
+*.vhdx
+*.zip
+*.tar
+*.tar.gz
+
+# Cache dan log
+*.log
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Additional test and dataset files
+*.sra
+
+# Accidental command files
+/backend_final/Accept:
+/backend_final/GET
+/backend_final/Host:
+/backend_final/User-Agent:
+/backend_final/curl.exe
