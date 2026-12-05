@@ -1,3 +1,2 @@
--- Jalankan di database PostgreSQL VarEscape dengan AUTOCOMMIT (DBeaver).
--- Enum PostgreSQL tidak diperbarui otomatis oleh create_all().
-ALTER TYPE runstatus ADD VALUE IF NOT EXISTS 'CANCELLED';
+-- DEPRECATED: use 20261205_final_four_status.sql instead.
+-- No operation. Original file preserved in installer backup.

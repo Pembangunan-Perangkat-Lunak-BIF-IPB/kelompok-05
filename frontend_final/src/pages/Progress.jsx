@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { cancelAnalysis, downloadFile, getArtifacts, getResults, getStatus, lastRun } from '../lib/api'
+import { downloadFile, getArtifacts, getResults, getStatus, lastRun } from '../lib/api'
 import { STATIONS, STATION_COUNT, stationDiagnostic } from '../lib/diagnostics'
 import { PARAM_GROUPS } from '../lib/params'
 import Icon from '../components/Icon'
 import './pages.css'
 
 const POLL_MS = 3000
-const DONE = ['COMPLETED', 'FAILED', 'CANCELLED']
+const DONE = ['COMPLETED', 'FAILED']
 const STATION_LABELS = Object.fromEntries(Object.entries(STATIONS).map(([n, v]) => [n, [v.name, v.tool]]))
 const BADGE = { green: 'ok', yellow: 'warn', red: 'bad', purple: 'purple', orange: 'orange' }
 const stDone = (s) => ['COMPLETED', 'SUCCESS', 'DONE', 'FINISHED'].includes(String(s).toUpperCase())
@@ -16,15 +16,23 @@ const stRun = (s) => ['RUNNING', 'IN_PROGRESS', 'PROCESSING'].includes(String(s)
 
 function DownloadBtn({ file }) {
   const [busy, setBusy] = useState(false)
+  const [progressText, setProgressText] = useState('')
   const [err, setErr] = useState('')
   async function go() {
-    setBusy(true); setErr('')
-    try { await downloadFile(file.url, file.filename) } catch (e) { setErr(e.message) } finally { setBusy(false) }
+    if (busy) return
+    setBusy(true); setErr(''); setProgressText('')
+    try {
+      await downloadFile(file.url, file.filename, {
+        onProgress: ({ phase, percent }) => {
+          if (phase === 'downloading' && percent != null) setProgressText(` (${percent}%)`)
+        },
+      })
+    } catch (e) { setErr(e.message) } finally { setBusy(false); setProgressText('') }
   }
   return (
     <span className="dl-wrap">
       <button className={`dl-btn ${/PAKET/.test(file.label) ? 'main' : ''}`} onClick={go} disabled={busy}>
-        {busy ? <span className="spinner" /> : <Icon name="download" size={12} />} {file.label}
+        {busy ? <span className="spinner" /> : <Icon name="download" size={12} />} {file.label}{busy ? progressText : ''}
       </button>
       {err && <small className="dl-err" role="alert">{err}</small>}
     </span>
@@ -64,29 +72,6 @@ export default function Progress() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
-  const [cancelling, setCancelling] = useState(false)
-  const [cancelError, setCancelError] = useState('')
-  const [cancelMessage, setCancelMessage] = useState('')
-
-  async function handleCancel() {
-    if (String(data?.overall_status ?? data?.status).toUpperCase() !== 'RUNNING' || cancelling) return
-    if (!window.confirm('Batalkan pipeline yang sedang berjalan? Hasil stasiun yang sudah selesai akan tetap disimpan.')) return
-    setCancelling(true)
-    setCancelError('')
-    setCancelMessage('')
-    try {
-      const response = await cancelAnalysis(runId)
-      setCancelMessage(response?.message || 'Permintaan pembatalan diterima backend. Memeriksa status terbaru…')
-      setTick(t => t + 1)
-    } catch (err) {
-      setCancelError([404, 405, 501].includes(err.status)
-        ? 'Backend saat ini belum menyediakan endpoint cancel. Pipeline tetap berjalan; permintaan tidak membatalkan proses.'
-        : err.message || 'Pembatalan gagal.')
-    } finally {
-      setCancelling(false)
-    }
-  }
-
   useEffect(() => {
     let stop = false, timer
     lastRun.set(runId)
@@ -119,14 +104,14 @@ export default function Progress() {
   }, [runId, tick])
 
   const overall = data?.overall_status ?? data?.status
-  // Pipeline final = 4 stasiun; stasiun 5 (epitope IEDB) sudah dihapus dari rancangan
+  // Pipeline final = 4 stasiun
   const stations = (data?.stations ?? data?.stations_status_list ?? data?.pipeline_stations ?? []).filter((s) => Number(s.station) <= STATION_COUNT)
   const logs = (data?.pipeline_logs ?? []).filter((l) => Number(l.station_number ?? 0) <= STATION_COUNT)
   const finished = stations.filter((s) => stDone(s.status)).length
   const total = stations.length || STATION_COUNT
   const pct = overall === 'COMPLETED' ? 100 : Math.round((finished / total) * 100)
   const cls = overall === 'COMPLETED' ? 'ok' : overall === 'FAILED' ? 'bad' : ''
-  const label = overall === 'CANCELLED' ? 'DIBATALKAN' : overall === 'COMPLETED' ? 'SELESAI' : overall === 'FAILED' ? 'GAGAL' : overall === 'QUEUED' || overall === 'PENDING' ? 'ANTRI' : 'BERJALAN'
+  const label = overall === 'COMPLETED' ? 'SELESAI' : overall === 'FAILED' ? 'GAGAL' : overall === 'QUEUED' || overall === 'PENDING' ? 'ANTRI' : 'BERJALAN'
   const rows = stations.length ? stations : [1, 2, 3, 4].map((n) => ({ station: n, name: STATION_LABELS[n][0], status: 'PENDING' }))
 
   return (
@@ -143,12 +128,6 @@ export default function Progress() {
             <div className="tr-meta">{data ? <>Sampel <b>{data.sample_name}</b></> : 'Memuat status…'}</div>
           </div>
           <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="btn-danger"
-              disabled={overall !== 'RUNNING' || cancelling}
-              title={overall === 'RUNNING' ? 'Minta backend menghentikan proses' : 'Hanya aktif selama RUNNING'}
-              onClick={handleCancel}>
-              <Icon name="x" size={10} /> {cancelling ? 'Membatalkan…' : 'Batalkan analisis'}
-            </button>
             <button className="btn-refresh" onClick={() => setTick((t) => t + 1)}><Icon name="refresh" size={11} /> Refresh Telemetri</button>
           </div>
         </div>
@@ -158,16 +137,12 @@ export default function Progress() {
           <div className="total-foot">
             <span>{overall === 'COMPLETED' ? 'Semua stasiun selesai.' : overall === 'FAILED'
                ? `Pipeline terhenti. ${finished} dari ${total} stasiun selesai. Hasil stasiun berhasil tetap tersedia.`
-               : overall === 'CANCELLED'
-                 ? `Analisis dibatalkan. ${finished} stasiun selesai.`
                  : `Stasiun ${Math.min(finished + 1, total)} dari ${total} ${stations.some((s) => stRun(s.status)) ? 'berjalan' : 'menunggu'}.`}</span>
             <small>{data?.created_at ? `Dibuat: ${new Date(data.created_at).toLocaleString('id-ID')}` : ''}</small>
           </div>
         </div>
       </div>
 
-      {cancelError && <p className="alert error" role="alert" style={{ marginTop: 12 }}>{cancelError}</p>}
-      {cancelMessage && <p className="alert ok" role="status" style={{ marginTop: 12 }}>{cancelMessage}</p>}
       {error && <p className="alert error"  role="alert" style={{ marginTop: 16 }}>{error}</p>}
       {overall === 'FAILED' && <p className="alert error" role="alert" style={{ marginTop: 16 }}>Pipeline berhenti karena kegagalan pada salah satu stasiun. Periksa log di bawah, lalu unggah ulang berkas.</p>}
 

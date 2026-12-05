@@ -13,6 +13,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form, BackgroundTasks, Query, Response
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session
 from sqlalchemy import update
 
@@ -21,7 +22,7 @@ from config import UPLOAD_DIR, PIPELINE_THREADS, SNPEFF_DB
 from database import get_db
 from schemas.analysis import VisibilityUpdateRequest, RunConfiguration, ExecutionParameters
 from security import require_researcher
-from utils.pipeline import run_analysis_pipeline, cancellation_path
+from utils.pipeline import run_analysis_pipeline
 from utils.serializers import (
     build_results_response,
     build_station_status,
@@ -105,6 +106,9 @@ def validate_fastq_headers(
     """
     Pemeriksaan FASTQ sebelum pengaturan parameter.
 
+    Lapis 1: ekstensi, ukuran, pasangan wajib dan berkas tidak kosong.
+    Lapis 2: header, ID dan jumlah reads pasangan, struktur record, sekuens dan quality.
+
     - Wajib dua berkas paired-end.
     - Tidak membuat AnalysisRun atau UploadedFile.
     - Berkas sementara dihapus setelah pemeriksaan.
@@ -172,8 +176,7 @@ def validate_fastq_headers(
 
             stored_paths.append(str(path))
 
-        # Validator yang sudah ada:
-        # header, identifier pasangan, struktur record, dan quality.
+        # Lapis 2: validasi isi penuh FASTQ secara streaming.
         result = validate_fastq_pairs(
             stored_paths[0],
             stored_paths[1],
@@ -188,7 +191,7 @@ def validate_fastq_headers(
         "read_count": result["read_count"],
         "paired_end": result["paired_end"],
         "message": (
-            "Header dan pasangan FASTQ valid. "
+            "Isi dan pasangan FASTQ valid. "
             "Berkas siap digunakan untuk analisis."
         ),
     }
@@ -285,10 +288,10 @@ def upload_analysis_files(
                 detail="Panjang reference genome sistem tidak sesuai."
             )
 
-        # Validasi FASTQ paired-end jika R2 tersedia
+        # Validasi Lapis 2: isi dan pasangan FASTQ (R1 dan R2 wajib)
         fastq_validation = validate_fastq_pairs(
             saved[0][2],
-            saved[1][2] if file_fastq_r2 is not None else None
+            saved[1][2]
         )
         # Catat referensi sistem pada run agar pipeline tetap kompatibel
         saved.append((
@@ -390,34 +393,6 @@ def trigger_analysis_run(
     }
 
 
-@router.post("/{run_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
-def request_analysis_cancel(
-    run_id: str,
-    db: Session = Depends(get_db),
-    current_user_id: int = Depends(require_researcher),
-):
-    """Minta pembatalan kooperatif; acknowledge tidak sama dengan CANCELLED."""
-    run = _get_owned_run(db, run_id, current_user_id)
-    if run.status != models.RunStatus.RUNNING:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Tidak dapat membatalkan run berstatus {enum_value(run.status)}."
-        )
-    # Path dan status sudah diverifikasi; penanda persisten aman lintas worker.
-    marker = cancellation_path(run_id)
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with marker.open("x", encoding="utf-8") as stream:
-            stream.write("requested\\n")
-    except FileExistsError:
-        pass
-    return {
-        "run_id": run_id,
-        "status": "CANCELLATION_REQUESTED",
-        "message": "Permintaan diterima. Tunggu /status sampai status CANCELLED; proses masih mungkin berjalan."
-    }
-
-
 @router.get("/{run_id}/status")
 def get_analysis_status(
     run_id: str,
@@ -445,7 +420,7 @@ def get_analysis_status(
         except (OSError, ValueError):
             coverage_metrics = {}
 
-    # Metrik tersedia bahkan jika status keseluruhan FAILED/CANCELLED.
+    # Metrik tersedia bahkan jika status keseluruhan FAILED.
     summary_metrics = {
         "q20_before": run.q20_before,
         "q30_before": run.q30_before,
@@ -476,7 +451,6 @@ def get_analysis_status(
     }
     return {
         "summary_metrics": summary_metrics,
-        "cancellation_requested": cancellation_path(run_id).exists(),
         "run_id": run.run_id,
         "sample_name": run.sample_name,
         "overall_status": enum_value(run.status),
@@ -665,7 +639,7 @@ def _require_complete(run: models.AnalysisRun):
 
 def _require_terminal_with_artifact(run: models.AnalysisRun, run_id: str):
     # Pada RUNNING jangan zip file yang sedang ditulis oleh tool.
-    if run.status not in (models.RunStatus.COMPLETED, models.RunStatus.FAILED, models.RunStatus.CANCELLED):
+    if run.status not in (models.RunStatus.COMPLETED, models.RunStatus.FAILED):
         raise HTTPException(status_code=409, detail="Tunggu sampai run selesai atau berhenti.")
     directory = (UPLOAD_DIR / run_id).resolve()
     if not directory.is_relative_to(UPLOAD_DIR.resolve()):
@@ -817,66 +791,105 @@ def export_run_data(
                 available.append(candidate)
         if not available:
             raise HTTPException(status_code=404, detail="Belum ada artefak pipeline untuk diunduh")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
-            for path in available:
-                archive.write(path, arcname=path.name)
-            variants = (db.query(models.VariantResult)
-                        .filter(models.VariantResult.run_id == run_id)
-                        .order_by(models.VariantResult.position.asc()).all())
-            filter_audit = (
-                db.query(models.VariantFilterResult)
-                .filter(
-                    models.VariantFilterResult.run_id == run_id
+        # Buat ZIP sementara di filesystem Linux, bukan seluruhnya di RAM.
+        # Pakai mkdtemp + rmtree di BackgroundTask agar lifecycle deterministik selama streaming.
+        temp_dir = Path(tempfile.mkdtemp(prefix="varescape-export-"))
+        zip_name = _export_name(run_id, "zip")
+        zip_path = temp_dir / zip_name
+        stored_exts = {".bam", ".gz", ".zip", ".bz2", ".xz", ".pdf", ".png", ".jpg", ".jpeg"}
+        added_names: set[str] = set()
+
+        def _add_file(archive: zipfile.ZipFile, src: Path, arcname: str) -> None:
+            if arcname in added_names:
+                return
+            ctype = zipfile.ZIP_STORED if src.suffix.lower() in stored_exts else zipfile.ZIP_DEFLATED
+            archive.write(src, arcname=arcname, compress_type=ctype)
+            added_names.add(arcname)
+
+        def _add_bytes(archive: zipfile.ZipFile, arcname: str, data: bytes | str) -> None:
+            if arcname in added_names:
+                return
+            ctype = zipfile.ZIP_STORED if Path(arcname).suffix.lower() in stored_exts else zipfile.ZIP_DEFLATED
+            archive.writestr(arcname, data, compress_type=ctype)
+            added_names.add(arcname)
+
+        try:
+            with zipfile.ZipFile(
+                zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+            ) as archive:
+                for path in available:
+                    _add_file(archive, path, path.name)
+                variants = (db.query(models.VariantResult)
+                            .filter(models.VariantResult.run_id == run_id)
+                            .order_by(models.VariantResult.position.asc()).all())
+                filter_audit = (
+                    db.query(models.VariantFilterResult)
+                    .filter(
+                        models.VariantFilterResult.run_id == run_id
+                    )
+                    .order_by(
+                        models.VariantFilterResult.position.asc(),
+                        models.VariantFilterResult.id.asc()
+                    )
+                    .all()
                 )
-                .order_by(
-                    models.VariantFilterResult.position.asc(),
-                    models.VariantFilterResult.id.asc()
+                logs = (db.query(models.PipelineLog)
+                        .filter(models.PipelineLog.run_id == run_id)
+                        .order_by(models.PipelineLog.id.asc()).all())
+                station_rows = build_station_status(run, logs)
+                report = generate_variant_report(
+                    run, variants, run_dir,
+                    build_station_interpretations(run, station_rows),
+                    filter_audit=filter_audit,
                 )
-                .all()
+                _add_bytes(archive, f"{run_id}_Variant_Report.pdf", report)
+                for extra in ["alignment.flagstat.txt", "alignment.coverage.tsv",
+                              "coverage_metrics.json", "variants.stats.txt"]:
+                    extra_path = run_dir / extra
+                    if extra_path.is_file() and not extra_path.is_symlink():
+                        _add_file(archive, extra_path, extra)
+                logs_text = "\n".join(
+                    f"[{log.created_at.isoformat() if log.created_at else ''}] "
+                    f"Stasiun {log.station_number} [{log.log_level}] {str(log.message).replace(chr(10), ' ')}"
+                    for log in logs
+                )
+                _add_bytes(archive, "pipeline_logs.txt", logs_text + "\n")
+                for ext, delimiter in (("csv", ","), ("tsv", "\t")):
+                    text_output = io.StringIO(newline="")
+                    writer = csv.writer(text_output, delimiter=delimiter, lineterminator="\r\n")
+                    writer.writerow(EXPORT_COLUMNS)
+                    for var in variants:
+                        assessment = safe_assessment_values(var)
+                        writer.writerow([
+                            _spreadsheet_safe(assessment[field] if field in assessment else getattr(var, field, None))
+                            for field in EXPORT_COLUMNS
+                        ])
+                    _add_bytes(archive, f"variants.{ext}", text_output.getvalue().encode("utf-8-sig"))
+                # Ekspor metadata tanpa rahasia (seluruh 6 parameter analisis tercatat konsisten)
+                _add_bytes(archive, "run_metadata.json", json.dumps({
+                    "run_id": run.run_id,
+                    "sample_name": run.sample_name,
+                    "execution_mode": enum_value(run.execution_mode),
+                    "parameters": {
+                        "min_dp": run.min_dp,
+                        "min_mq": run.min_mq,
+                        "min_base_quality": run.min_base_quality,
+                        "max_depth": run.max_depth,
+                        "min_qual": run.min_qual,
+                        "min_af": run.min_af,
+                    },
+                }, indent=2))
+            return FileResponse(
+                path=str(zip_path),
+                media_type="application/zip",
+                filename=zip_name,
+                content_disposition_type="attachment",
+                headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+                background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
             )
-            logs = (db.query(models.PipelineLog)
-                    .filter(models.PipelineLog.run_id == run_id)
-                    .order_by(models.PipelineLog.id.asc()).all())
-            station_rows = build_station_status(run, logs)
-            report = generate_variant_report(
-                run, variants, run_dir,
-                build_station_interpretations(run, station_rows),
-                filter_audit=filter_audit,
-            )   
-            archive.writestr(f"{run_id}_Variant_Report.pdf", report)
-            for extra in ["alignment.flagstat.txt", "alignment.coverage.tsv",
-                          "coverage_metrics.json", "variants.stats.txt"]:
-                extra_path = run_dir / extra
-                if extra_path.is_file() and not extra_path.is_symlink():
-                    archive.write(extra_path, arcname=extra)
-            logs_text = "\n".join(
-                f"[{log.created_at.isoformat() if log.created_at else ''}] "
-                f"Stasiun {log.station_number} [{log.log_level}] {str(log.message).replace(chr(10), ' ')}"
-                for log in logs
-            )
-            archive.writestr("pipeline_logs.txt", logs_text + "\n")
-            for ext, delimiter in (("csv", ","), ("tsv", "\t")):
-                text_output = io.StringIO(newline="")
-                writer = csv.writer(text_output, delimiter=delimiter, lineterminator="\r\n")
-                writer.writerow(EXPORT_COLUMNS)
-                for var in variants:
-                    assessment = safe_assessment_values(var)
-                    writer.writerow([
-                        _spreadsheet_safe(assessment[field] if field in assessment else getattr(var, field, None))
-                        for field in EXPORT_COLUMNS
-                    ])
-                archive.writestr(f"variants.{ext}", text_output.getvalue().encode("utf-8-sig"))
-            # Ekspor metadata tanpa rahasia
-            archive.writestr("run_metadata.json", json.dumps({
-                "run_id": run.run_id,
-                "sample_name": run.sample_name,
-                "execution_mode": enum_value(run.execution_mode),
-                "parameters": {"min_dp": run.min_dp, "min_mq": run.min_mq, "min_qual": run.min_qual, "min_af": run.min_af},
-            }, indent=2))
-        return Response(buf.getvalue(), media_type="application/zip", headers={
-            "Content-Disposition": f'attachment; filename="{_export_name(run_id, "zip")}"',
-            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        except BaseException:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
 
     if kind == "vcf":
         _require_complete(run)

@@ -25,7 +25,7 @@ Font Public Sans dimuat dari Google Fonts (`index.html`).
 ## TODO backend (belum ada di kode referensi)
 - `GET /admin/accounts`, `PATCH /admin/accounts/{id}/status`, `POST .../reset-password` (Kelola Akun)
 - `GET /admin/health` (fallback ke `/health`); nama field telemetri adalah asumsi (Health Check)
-- Unduh ZIP laporan, unduh VCF, batalkan analisis, restart daemon, berkas contoh: tombol dinonaktifkan
+- Restart daemon dan berkas contoh: periksa dukungan versi aktual. Ekspor ZIP dan VCF tersedia sesuai status dan artefak run.
 - Respons login sebaiknya membawa `user.role` (dipakai validasi login Administrator)
 
 ## Pengganti aset
@@ -38,7 +38,7 @@ Animasi: `src/lib/pileup.js` (mesin murni) + `src/pages/Landing.jsx` (Canvas 2D 
 Data mutasi (N501Y, dst.) hanya contoh, bukan hasil analisis.
 
 ## Revisi M11
-- `/analysis/new`: label "Opsional" dihapus; ditambah kartu **Parameter Analisis** (Default / Custom, 6 parameter) di antara validasi 3 lapis dan tombol jalankan. Payload `POST /analysis/{id}/run`: `{ execution_mode, parameters }` (default -> `parameters: {}`). Aturan/rentang di `src/lib/params.js`.
+- `/analysis/new`: label "Opsional" dihapus; ditambah kartu **Parameter Analisis** (Default / Custom, 6 parameter) di antara validasi 2 lapis dan tombol jalankan. Payload `POST /analysis/{id}/run`: `{ execution_mode, parameters }` (default -> `parameters: {}`). Aturan/rentang di `src/lib/params.js`.
 - Sidebar: membuka hasil dari Riwayat menandai tab **Hasil** (`layouts/Layout.jsx`).
 - `/analysis/:id/progress`: pipeline jadi **4 stasiun** (stasiun 5 dihapus). Di "Log pipeline per stasiun" tiap stasiun menampilkan metrik, interpretasi otomatis, dan tombol unduh (`src/lib/diagnostics.js`). Unduhan memakai `fetch` + token (`downloadFile` di `api.js`).
 - Teks "SARS-CoV-2" dikembalikan seperti m10 (Login, Register, footer Auth, Panduan, Riwayat, Berkas publik).

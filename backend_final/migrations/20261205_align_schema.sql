@@ -1,0 +1,2 @@
+-- DEPRECATED: use 20261205_final_four_status.sql instead.
+-- No operation. Original file preserved in installer backup.

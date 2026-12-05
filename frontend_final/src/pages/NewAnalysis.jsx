@@ -325,8 +325,7 @@ export default function NewAnalysis() {
 
             <p>
               Lapis 1 memeriksa format berkas.
-              Lapis 2 memeriksa struktur header FASTQ
-              dan kesesuaian pasangan R1/R2 saat upload final.
+              Lapis 2 memeriksa isi FASTQ dan pasangan R1/R2 sebelum analisis; pemeriksaan diulang saat upload final.
             </p>
           </div>
 
@@ -462,10 +461,9 @@ export default function NewAnalysis() {
         <div className="layer">
           <Icon name="shield-check" size={12} />
           <div>
-            <b>Lapis 2: Validasi Header</b>
+            <b>Lapis 2: Validasi Isi FASTQ</b>
             <span>
-              Pemeriksaan struktur header FASTQ dan kesesuaian identifier reads R1/R2
-              sebelum pipeline dimulai.
+              Header, identifier dan jumlah reads R1/R2, struktur record, sekuens, serta quality string.
             </span>
           </div>
         </div>

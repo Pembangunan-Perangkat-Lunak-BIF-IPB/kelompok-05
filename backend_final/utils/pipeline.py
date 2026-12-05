@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import signal
 import time
-from contextvars import ContextVar
 import traceback
 from datetime import datetime, timezone
 import hashlib
@@ -34,24 +33,6 @@ REQUIRED_TOOLS = ["fastp", "bwa-mem2", "samtools", "bcftools"]
 
 class PipelineError(Exception):
     pass
-
-
-class PipelineCancelled(PipelineError):
-    pass
-
-
-_ACTIVE_RUN_ID = ContextVar("varescape_active_run_id", default=None)
-
-
-def cancellation_path(run_id):
-    # run_id berasal dari DB; endpoint pembatalan memeriksa kepemilikan.
-    return UPLOAD_DIR / run_id / ".cancel_requested"
-
-
-def check_cancelled(run_id=None):
-    current = run_id or _ACTIVE_RUN_ID.get()
-    if current and cancellation_path(current).is_file():
-        raise PipelineCancelled("Pembatalan diminta oleh pengguna.")
 
 
 def _stop_group(proc):
@@ -104,12 +85,7 @@ def log_pipeline(db: Session, run_id: str, station_number: int, log_level: str, 
 
 
 def execute_cmd(command: str) -> str:
-    """Jalankan perintah dan polling pembatalan tiap 0,5 detik.
-
-    Proses bash berjalan dalam process group sendiri (WSL/POSIX), sehingga
-    membatalkan BWA/SAMtools/BCFtools dalam pipeline shell sekaligus.
-    """
-    check_cancelled()
+    """Jalankan perintah; bersihkan process group jika eksekusi terinterupsi."""
     proc = subprocess.Popen(
         ["bash", "-c", f"set -o pipefail; {command}"],
         stdout=subprocess.PIPE,
@@ -118,16 +94,10 @@ def execute_cmd(command: str) -> str:
         start_new_session=(os.name == "posix"),
     )
     try:
-        while True:
-            try:
-                stdout, stderr = proc.communicate(timeout=0.5)
-                break
-            except subprocess.TimeoutExpired:
-                check_cancelled()
-        check_cancelled()
+        stdout, stderr = proc.communicate()
         if proc.returncode != 0:
             err = (stderr or stdout or "").strip()
-            raise PipelineError(f"Perintah gagal: {command}\\n{err[-1500:]}")
+            raise PipelineError(f"Perintah gagal: {command}\n{err[-1500:]}")
         return stdout or stderr
     except BaseException:
         _stop_group(proc)
@@ -214,14 +184,12 @@ def record_run_metadata(run, fasta_path):
 def run_analysis_pipeline(run_id: str):
     db: Session = SessionLocal()
     station = 0
-    context_token = _ACTIVE_RUN_ID.set(run_id)
     try:
         run = db.query(models.AnalysisRun).filter(models.AnalysisRun.run_id == run_id).first()
         if not run:
             print(f"Run ID {run_id} tidak ditemukan.")
             return
 
-        check_cancelled(run_id)
         run.status = models.RunStatus.RUNNING
         if run.started_at is None:
             run.started_at = _now()
@@ -594,13 +562,13 @@ def run_analysis_pipeline(run_id: str):
             )
             stored = annotated = 0
         else:
-            check_cancelled(run_id)
+
             ok_ann, vcf_to_store, ringkas = anotasi_snpeff(
                 str(filtered_vcf), str(annotated_vcf),
                 catat=lambda level, pesan: log_pipeline(db, run_id, 4, level, pesan),
                 panjang_referensi=_fasta_length(fasta_path),
             )
-            check_cancelled(run_id)
+
             if not ok_ann:
                 run.annotation_status = models.AnnotationStatus.FAILED
                 db.commit()
@@ -623,30 +591,12 @@ def run_analysis_pipeline(run_id: str):
             models.AnalysisRun.run_id == run_id
         ).first()
 
-        check_cancelled(run_id)
         run.status = models.RunStatus.COMPLETED
         run.completed_at = _now()
         db.commit()
         log_pipeline(db, run_id, 4, "SUCCESS",
                      f"Pipeline selesai: {stored} varian disimpan, {annotated} teranotasi SnpEff.")
 
-    except PipelineCancelled as exc:
-        db.rollback()
-        try:
-            run = db.query(models.AnalysisRun).filter(
-                models.AnalysisRun.run_id == run_id
-            ).first()
-            if run and run.status not in (
-                models.RunStatus.COMPLETED, models.RunStatus.FAILED
-            ):
-                run.status = models.RunStatus.CANCELLED
-                run.completed_at = _now()
-                db.commit()
-        except Exception:
-            db.rollback()
-            traceback.print_exc()
-        log_pipeline(db, run_id, station or 1, "WARNING",
-                     f"Pipeline dibatalkan: {exc}")
     except Exception as e:
         db.rollback()
         traceback.print_exc()
@@ -660,5 +610,4 @@ def run_analysis_pipeline(run_id: str):
             db.rollback()
         log_pipeline(db, run_id, station or 1, "ERROR", f"Pipeline terhenti: {e}"[:4000])
     finally:
-        _ACTIVE_RUN_ID.reset(context_token)
         db.close()

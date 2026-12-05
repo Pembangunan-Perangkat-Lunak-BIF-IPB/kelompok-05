@@ -11,6 +11,7 @@ Schema declarations only. Pipeline, API serializers, and migrations are separate
 import enum
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Column,
     DateTime,
@@ -47,7 +48,6 @@ class RunStatus(str, enum.Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
 
 
 class VisibilityType(str, enum.Enum):
@@ -122,8 +122,8 @@ class AnalysisRun(Base):
     execution_mode = Column(SQLEnum(ExecutionMode, name="executionmode", values_callable=lambda e: [m.value for m in e]), nullable=False, default=ExecutionMode.DEFAULT)
     min_dp = Column(Integer, nullable=False, default=10)
     min_mq = Column(Integer, nullable=False, default=30)
-    min_base_quality = Column(Integer, nullable=False, default=20)
-    max_depth = Column(Integer, nullable=False, default=10000)
+    min_base_quality = Column(Integer, nullable=False, default=20, server_default="20")
+    max_depth = Column(Integer, nullable=False, default=10000, server_default="10000")
     min_qual = Column(Float, nullable=False, default=30.0)
     min_af = Column(Float, nullable=False, default=0.20)
 
@@ -219,14 +219,17 @@ class VariantResult(Base):
 
 class VariantFilterResult(Base):
     __tablename__ = "variant_filter_results"
+    __table_args__ = (
+        CheckConstraint("filter_status IN ('PASS', 'FILTERED')", name="ck_variant_filter_status"),
+        Index("ix_variant_filter_run", "run_id"),
+    )
 
-    id = Column(Integer, primary_key=True)
+    id = Column(BigInteger, primary_key=True)
 
     run_id = Column(
         String(50),
         ForeignKey("analysis_runs.run_id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     chrom = Column(String(100))

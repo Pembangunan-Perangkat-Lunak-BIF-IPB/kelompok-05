@@ -77,7 +77,7 @@ def _read_fastq_record(stream, label):
 
     if not sequence or not separator or not quality:
         raise _err(
-            f"Validasi Lapis 3 Gagal: record FASTQ {label} tidak lengkap."
+            f"Validasi Lapis 2 Gagal: record FASTQ {label} tidak lengkap."
         )
 
     header = header.rstrip("\r\n")
@@ -92,29 +92,29 @@ def _read_fastq_record(stream, label):
 
     if not separator.startswith("+"):
         raise _err(
-            f"Validasi Lapis 3 Gagal: pemisah '+' FASTQ {label} tidak valid."
+            f"Validasi Lapis 2 Gagal: pemisah '+' FASTQ {label} tidak valid."
         )
 
     if not sequence:
         raise _err(
-            f"Validasi Lapis 3 Gagal: sekuens {label} kosong."
+            f"Validasi Lapis 2 Gagal: sekuens {label} kosong."
         )
 
     if len(sequence) != len(quality):
         raise _err(
-            f"Validasi Lapis 3 Gagal: panjang sekuens dan quality "
+            f"Validasi Lapis 2 Gagal: panjang sekuens dan quality "
             f"FASTQ {label} berbeda."
         )
 
     allowed_bases = set("ACGTNRYKMSWBDHVU")
     if not set(sequence.upper()).issubset(allowed_bases):
         raise _err(
-            f"Validasi Lapis 3 Gagal: karakter sekuens {label} tidak valid."
+            f"Validasi Lapis 2 Gagal: karakter sekuens {label} tidak valid."
         )
 
     if any(ord(char) < 33 or ord(char) > 126 for char in quality):
         raise _err(
-            f"Validasi Lapis 3 Gagal: karakter kualitas {label} "
+            f"Validasi Lapis 2 Gagal: karakter kualitas {label} "
             "di luar rentang FASTQ yang diperbolehkan."
         )
 
@@ -125,8 +125,8 @@ def validate_fastq_pairs(r1_path: str, r2_path=None):
     """
     Validasi penuh struktur FASTQ secara streaming.
 
-    Lapis 2: header dan kecocokan identifier pasangan.
-    Lapis 3: record lengkap, sekuens, dan quality string.
+    Lapis 2: header, kecocokan identifier dan jumlah reads pasangan,
+    record lengkap, sekuens, dan quality string.
 
     Tidak menilai kecocokan reads dengan genom referensi.
     """
@@ -174,12 +174,12 @@ def validate_fastq_pairs(r1_path: str, r2_path=None):
         raise
     except (OSError, EOFError, UnicodeError, ValueError) as exc:
         raise _err(
-            f"Validasi Lapis 3 Gagal: berkas FASTQ rusak "
+            f"Validasi Lapis 2 Gagal: berkas FASTQ rusak "
             f"atau tidak dapat dibaca ({exc})."
         ) from exc
 
     if read_count == 0:
-        raise _err("Validasi Lapis 3 Gagal: FASTQ tidak memiliki reads.")
+        raise _err("Validasi Lapis 2 Gagal: FASTQ tidak memiliki reads.")
 
     return {
         "format": "PASS",
